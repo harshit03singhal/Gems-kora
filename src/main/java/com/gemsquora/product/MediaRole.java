@@ -1,0 +1,6 @@
+package com.gemsquora.product;
+
+public enum MediaRole {
+    PRIMARY_IMAGE, GALLERY, FRONT_VIEW, SIDE_VIEW, MACRO,
+    PRODUCT_DEMO, GEMSTONE_ROTATION, JEWELLERY_DEMO, CERTIFICATE
+}

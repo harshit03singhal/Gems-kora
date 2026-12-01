@@ -1,0 +1,43 @@
+package com.gemsquora.common;
+
+import com.gemsquora.category.*;
+import com.gemsquora.product.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.*;
+import org.springframework.data.domain.Page;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+import java.time.Instant;
+import java.util.List;
+
+@RestController @RequestMapping("/api/admin")
+public class AdminCatalogController {
+ private final ProductService products; private final ProductRepository productRepo;
+ private final CategoryRepository categoryRepo; private final InventoryAdjustmentRepository adjustments;
+ private final ProductVariantRepository variantRepo;
+ private final InventoryReservationService reservationService;
+ public AdminCatalogController(ProductService products,ProductRepository productRepo,CategoryRepository categoryRepo,InventoryAdjustmentRepository adjustments,ProductVariantRepository variantRepo,InventoryReservationService reservationService){this.products=products;this.productRepo=productRepo;this.categoryRepo=categoryRepo;this.adjustments=adjustments;this.variantRepo=variantRepo;this.reservationService=reservationService;}
+ @GetMapping("/products") public Page<ProductResponse> products(@RequestParam(required=false) String q,@RequestParam(required=false) ProductStatus status,@RequestParam(required=false) ProductType type,@RequestParam(required=false) Long categoryId,@RequestParam(defaultValue="0") int page,@RequestParam(defaultValue="20") int size,@RequestParam(defaultValue="updatedAt") String sort,@RequestParam(defaultValue="desc") String direction){return products.adminList(q,status,type,categoryId,page,size,sort,direction);}
+ @GetMapping("/products/{id}") public ProductResponse product(@PathVariable Long id){return products.adminProduct(id);}
+ @DeleteMapping("/products/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void archive(@PathVariable Long id){products.archive(id);}
+ @GetMapping("/categories") public List<CategoryResponse> categories(){return categoryRepo.findAllByOrderBySortOrderAscNameAsc().stream().map(CategoryResponse::from).toList();}
+ @PutMapping("/products/{id}/variants") @Transactional public ProductResponse variants(@PathVariable Long id,@Valid @RequestBody List<VariantRequest> requests){Product p=productRepo.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));if(p.isUniqueItem()&&!requests.isEmpty())throw new ResponseStatusException(HttpStatus.CONFLICT,"One-of-a-kind gemstones cannot have variants");for(VariantRequest r:requests){ProductVariant v;if(r.id()==null){v=new ProductVariant(p,r.sku(),r.optionName(),r.optionValue(),r.price(),0);p.getVariants().add(v);}else{v=p.getVariants().stream().filter(existing->existing.getId().equals(r.id())).findFirst().orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Variant does not belong to product"));v.setSku(r.sku());v.setOptionName(r.optionName());v.setOptionValue(r.optionValue());v.setPrice(r.price());}}return products.adminProduct(id);}
+ @PostMapping("/categories") @ResponseStatus(HttpStatus.CREATED) public CategoryResponse createCategory(@Valid @RequestBody CategoryRequest r){return CategoryResponse.from(saveCategory(new Category(),r));}
+ @PutMapping("/categories/{id}") public CategoryResponse updateCategory(@PathVariable Long id,@Valid @RequestBody CategoryRequest r){Category c=categoryRepo.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));return CategoryResponse.from(saveCategory(c,r));}
+ @DeleteMapping("/categories/{id}") @ResponseStatus(HttpStatus.NO_CONTENT) public void deactivateCategory(@PathVariable Long id){Category c=categoryRepo.findById(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));if(categoryRepo.existsByParent_IdAndActiveTrue(id))throw new ResponseStatusException(HttpStatus.CONFLICT,"Deactivate child categories first");c.setActive(false);}
+ private Category saveCategory(Category c,CategoryRequest r){c.setName(r.name().trim());c.setSlug(r.slug().trim().toLowerCase().replaceAll("[^a-z0-9-]","-"));c.setSortOrder(r.sortOrder());c.setActive(r.active());if(r.parentId()!=null){Category parent=categoryRepo.findById(r.parentId()).orElseThrow(()->new ResponseStatusException(HttpStatus.BAD_REQUEST,"Unknown parent category"));for(Category cursor=parent;cursor!=null;cursor=cursor.getParent())if(c.getId()!=null&&c.getId().equals(cursor.getId()))throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Category hierarchy cannot contain a cycle");c.setParent(parent);}else c.setParent(null);return categoryRepo.save(c);}
+ @PostMapping("/inventory/{id}/adjust") @Transactional public InventoryResult adjust(@PathVariable Long id,@Valid @RequestBody AdjustmentRequest r,org.springframework.security.core.Authentication auth){Product p=productRepo.findByIdForUpdate(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));int before=p.getStockQuantity();int after=before+r.adjustment();if(after<p.getReservedQuantity())throw new ResponseStatusException(HttpStatus.CONFLICT,"Stock cannot be reduced below reserved quantity");if(p.isUniqueItem()&&after>1)throw new ResponseStatusException(HttpStatus.CONFLICT,"A one-of-a-kind gemstone can have only one unit in stock");p.setStockQuantity(after);adjustments.save(new InventoryAdjustment(p,before,after,r.reason().trim(),auth.getName()));return new InventoryResult(id,before,after,after-p.getReservedQuantity(),"recorded");}
+ @PostMapping("/inventory/variants/{id}/adjust") @Transactional public InventoryResult adjustVariant(@PathVariable Long id,@Valid @RequestBody AdjustmentRequest r,org.springframework.security.core.Authentication auth){ProductVariant v=variantRepo.findByIdForUpdate(id).orElseThrow(()->new ResponseStatusException(HttpStatus.NOT_FOUND));if(v.getProduct().isUniqueItem())throw new ResponseStatusException(HttpStatus.CONFLICT,"A one-of-a-kind gemstone cannot have variant stock");int before=v.getStockQuantity(),after=before+r.adjustment();if(after<v.getReservedQuantity())throw new ResponseStatusException(HttpStatus.CONFLICT,"Stock cannot be reduced below reserved quantity");v.setStockQuantity(after);adjustments.save(new InventoryAdjustment(v.getProduct(),v,before,after,r.reason().trim(),auth.getName()));return new InventoryResult(id,before,after,after-v.getReservedQuantity(),"recorded");}
+ @GetMapping("/inventory/{id}/history") public List<AdjustmentResponse> history(@PathVariable Long id){return adjustments.findTop50ByProductIdOrderByCreatedAtDesc(id).stream().map(a->new AdjustmentResponse(a.getId(),a.getVariantId(),a.getVariantSku(),a.getQuantityBefore(),a.getQuantityAfter(),a.getAdjustment(),a.getReason(),a.getActor(),a.getCreatedAt())).toList();}
+ @PostMapping("/inventory/reservations/{id}/confirm") public InventoryReservationService.ReservationResult confirmReservation(@PathVariable java.util.UUID id,org.springframework.security.core.Authentication auth){return reservationService.confirm(id,auth.getName());}
+ @PostMapping("/inventory/reservations/{id}/release") public InventoryReservationService.ReservationResult releaseReservation(@PathVariable java.util.UUID id){return reservationService.release(id);}
+ @GetMapping("/dashboard") public Dashboard dashboard(){long total=productRepo.count();long active=productRepo.countByStatus(ProductStatus.ACTIVE);long draft=productRepo.countByStatus(ProductStatus.DRAFT);long low=productRepo.countLowStock();long out=productRepo.countOutOfStock();return new Dashboard(total,active,draft,low,out,categoryRepo.count());}
+ public record CategoryRequest(@NotBlank @Size(max=160) String name,@NotBlank @Size(max=120) String slug,Long parentId,@Min(0) int sortOrder,boolean active){}
+ public record VariantRequest(Long id,@NotBlank @Size(max=100) String sku,@Size(max=120) String optionName,@Size(max=120) String optionValue,@NotNull @DecimalMin("0.00") java.math.BigDecimal price){}
+ public record AdjustmentRequest(@NotNull @Min(-100000) @Max(100000) Integer adjustment,@NotBlank @Size(max=500) String reason){}
+ public record InventoryResult(Long productId,int previousQuantity,int quantity,int availableQuantity,String result){}
+ public record AdjustmentResponse(Long id,Long variantId,String variantSku,int quantityBefore,int quantityAfter,int adjustment,String reason,String actor,Instant createdAt){}
+ public record Dashboard(long totalProducts,long publishedProducts,long draftProducts,long lowStockProducts,long outOfStockProducts,long totalCategories){}
+}

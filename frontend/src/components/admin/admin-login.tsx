@@ -1,0 +1,6 @@
+'use client';
+import { useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { adminApi } from '@/lib/api/admin';
+export function AdminLogin(){const [username,setUsername]=useState(''),[password,setPassword]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);const router=useRouter();async function submit(e:FormEvent){e.preventDefault();setBusy(true);setError('');try{await adminApi.login(username,password);router.replace('/admin');}catch(err){setError(err instanceof Error?err.message:'Login failed');}finally{setBusy(false);}}return <main className="admin-login"><Link className="logo" href="/">Gemkora<small>ADMIN ACCESS</small></Link><form className="admin-login-card" onSubmit={submit}><span className="eyebrow">PRIVATE ACCESS</span><h1>Welcome back</h1><p>Sign in to manage your Gemkora catalog.</p><label>Email or username<input autoComplete="username" value={username} onChange={e=>setUsername(e.target.value)} required /></label><label>Password<input type="password" autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)} required /></label>{error&&<p className="admin-error">{error}</p>}<button className="primary" disabled={busy}>{busy?'Signing in…':'Sign in securely'}</button><Link href="/">Return to storefront</Link></form></main>}

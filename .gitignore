@@ -1,0 +1,13 @@
+target/
+.idea/
+*.iml
+.env
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/next-env.d.ts
+frontend/tsconfig.tsbuildinfo
+.env.local
+.env.*.local
+uploads/media/
+.DS_Store
